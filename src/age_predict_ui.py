@@ -1,7 +1,7 @@
 import streamlit as st
 import torch
 import torch.nn as nn
-import torchvision.transforms as transforms
+from torchvision import transforms, models
 import cv2
 from PIL import Image
 
@@ -45,21 +45,42 @@ class VggNet(nn.Module):
         x = self.classifier(x)
 
         return x
+
 # Load model
 
 
-vgg_net = VggNet(input_shape=3, hidden_units=10, output_shape=100)
+class AgeNet(nn.Module):
+    def __init__(self, num_age_classes, pretrained=True):
+        super(AgeNet, self).__init__()
+        # Load MobileNetV3 Large pretrained on ImageNet
+        backbone = models.mobilenet_v3_large(weights=models.MobileNet_V3_Large_Weights.DEFAULT if pretrained else None)
 
-state_dict = torch.load("../modelpth/vgg_net_0_to_100.pth", map_location=device, weights_only=True)
+        # The classifier usually ends with something like: classifier = [Dropout, Linear(in, out)]
+        in_feats = backbone.classifier[-1].in_features
 
-vgg_net.load_state_dict(state_dict)
+        # Replace the final layer with our age classification layer
+        backbone.classifier[-1] = nn.Linear(in_feats, num_age_classes)
 
-vgg_net.eval()
+        self.model = backbone
+
+    def forward(self, x):
+        return self.model(x)
+
+
+device = torch.device("cpu")
+model = AgeNet(num_age_classes=100, pretrained=False)
+
+state_dict = torch.load("../modelpth/mobileNetStateDict.pth", map_location=device)
+
+model.load_state_dict(state_dict)
+model.to(device)
+
+model.eval()
 # ----------------------------
 # Define preprocessing
 # ----------------------------
 transform = transforms.Compose([
-    transforms.Resize((224, 224)),
+    transforms.Resize((128, 128)),
     transforms.ToTensor(),
     transforms.Normalize(
         mean=[0.485, 0.456, 0.406],  # Imagenet mean
@@ -96,7 +117,8 @@ while run:
 
     # Inference
     with torch.no_grad():
-        pred_age = vgg_net(img_tensor).item()
+        output = model(img_tensor)
+        pred_age = torch.argmax(output, dim=1).item()
 
     # Display webcam feed
     FRAME_WINDOW.image(frame_rgb)
